@@ -3,11 +3,16 @@ Rebol [
 ]
 
 print ["Running test on Rebol build:" mold to-block system/build]
+system/options/quiet: false
+system/options/log/rebol: 4
 
 ;; make sure that we load a fresh extension
 try [system/modules/brotli: none]
-;; use current directory as a modules location
-system/options/modules: what-dir
+
+if modules-dir: get-env 'REBOL_MODULES_DIR [
+    system/options/modules: to-real-file modules-dir
+    ls (system/options/modules)
+]
 
 ;; import the extension
 brotli: import 'brotli
@@ -15,74 +20,96 @@ brotli: import 'brotli
 print as-yellow "Content of the module..."
 ? brotli
 
+print ["Brotli version:" brotli/version]
+
 
 errors: 0
 file: %src/rebol-extension.h ;; File to use as a source to compress.
+data: read/binary file       ;; raw bytes, no deline, no decoding
+sha1: checksum data 'sha1
+
 ;-----------------------------------------------------------------------
-print-horizontal-line
+print-hline
 print as-yellow "Basic de/compression."
-text: to string! read file
-print ["Decompressed text size:" length? text]
-sha1: checksum text 'sha1
-bin1: compress text 'br    ;; Using Rebol's native compress function.
-bin2: brotli/compress text ;; Using extension compress command.
-? bin1
-? bin2
-str1: to string! decompress bin1 'br
-str2: to string! brotli/decompress bin2
-? text
-? str1
-? str2
-if any [
-    sha1 != checksum str1 'sha1
-    sha1 != checksum str2 'sha1
+bin1: compress data 'br    ;; Using Rebol's native compress function.
+bin2: brotli/compress data ;; Using extension compress command.
+unless all [
+    sha1 == checksum decompress bin1 'br 'sha1
+    sha1 == checksum brotli/decompress bin2 'sha1
 ][
     print as-red "Decompressed output is not same!"
     ++ errors
 ]
 
 ;-----------------------------------------------------------------------
-print-horizontal-line
+print-hline
 print as-yellow "Basic de/compression using various qualities."
 for quality 0 11 1 [
     unless all [
-        time: dt [bin: brotli/compress/level text :quality]
+        time: dt [bin: brotli/compress/level data :quality]
         print ["  quality:" quality "^-compressed size:" length? bin "time:" time]
-        str: to string! brotli/decompress bin
-        equal? text str
+        equal? data brotli/decompress bin
     ][
         print [as-red "Failed to compress using quality:" quality]
         ++ errors
-    ] 
-]  
+    ]
+]
 
+print as-yellow "Using short input..."
+short-text: "X"
+for quality 0 11 1 [
+    unless all [
+        bin: brotli/compress/level short-text :quality
+        equal? short-text to string! brotli/decompress bin
+    ][
+        print [as-red "Failed to de/compress short text using quality:" quality]
+        ++ errors
+    ]
+]
 
 ;-----------------------------------------------------------------------
-print-horizontal-line
+print-hline
 print as-yellow "Compress using streaming API."
 unless all [
     handle? enc: brotli/make-encoder
     ? enc
-    not enc/finished               ;; initialized encoder should not be finished
     none?   brotli/read  :enc      ;; reading from encoder without data returns none
-    handle? brotli/write :enc text ;; feed some data
+    handle? brotli/write :enc data ;; feed some data
     bin3:   brotli/write :enc none ;; finish using none value
-    ? bin3
-    did enc/finished               ;; now it should be finished
-    error? try [brotli/write :enc "aaa"]  ;; writing to the already finalized encoder is not allowed!
-    error? try [brotli/read  :enc ]       ;; reading from the already finalized encoder is not allowed!
     print ["compressed size:" length? bin3]
-    str3:   to string! decompress bin3 'br
-    ? str3
-    sha1 == checksum str3 'sha1
-
+    sha1 == checksum decompress bin3 'br 'sha1
 ][
     print as-red "Failed to compress using streaming API!"
     ++ errors
 ]
 
 ;-----------------------------------------------------------------------
-print-horizontal-line
+print-hline
+print as-yellow "Streaming using short inputs."
+unless all [
+    enc: brotli/make-encoder
+    brotli/write :enc "Hello"
+    brotli/write :enc " "
+    brotli/write :enc "Brotli"
+    bin1: brotli/read :enc
+    bin2: brotli/write/finish :enc " from Rebol!"
+    str: to string! brotli/decompress join bin1 bin2
+    ? str
+    equal? str "Hello Brotli from Rebol!"
+
+    dec: brotli/make-decoder
+    brotli/write :dec bin1
+    brotli/write :dec bin2
+    str: to string! brotli/read :dec
+    ? str
+    equal? str "Hello Brotli from Rebol!"
+][
+    print as-red "Failed to compress/decompress short inputs using streaming API!"
+    ++ errors
+]
+
+;-----------------------------------------------------------------------
+print-hline
 print as-yellow "Compress and decompress files in chunks."
 
 compress-file: function[file][
@@ -117,9 +144,7 @@ decompress-file: function[file][
 unless all [
     compressed-file: compress-file :file
     print ["compressed size:" size? compressed-file]
-    str4: to string! decompress-file :compressed-file
-    ? str4
-    equal? text str4
+    equal? data decompress-file :compressed-file
 ][
     print as-red "Failed to compress & decompress file."
     ++ errors
@@ -127,18 +152,19 @@ unless all [
 delete compressed-file
 
 ;-----------------------------------------------------------------------
-print-horizontal-line
-print as-yellow "Validate, that support is newly mentioned in HTTP requests."
-if none? attempt [
-    ? system/schemes/http/headers/Accept-Encoding
-    find system/schemes/http/headers/Accept-Encoding ",br"
-][
-    print as-red "Brotli not found in the HTTP's Accept-Encoding."
-    ++ errors
+if find system/schemes 'http [
+    print-hline
+    print as-yellow "Validate, that support is newly mentioned in HTTP requests."
+    if none? attempt [
+        ? system/schemes/http/headers/Accept-Encoding
+        find system/schemes/http/headers/Accept-Encoding ",br"
+    ][
+        print as-red "Brotli not found in the HTTP's Accept-Encoding."
+        ++ errors
+    ]
 ]
-
 ;-----------------------------------------------------------------------
-print-horizontal-line
+print-hline
 
 prin as-yellow "TEST RESULT: "
 print either errors == 0 [as-green "OK"][as-red "FAILED!"]

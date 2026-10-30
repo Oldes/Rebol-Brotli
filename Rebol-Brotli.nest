@@ -1,11 +1,11 @@
-;-    .-.                                                                       
-;-   /'v'\   SISKIN-Builder project file                                        
-;-  (/uOu\)  https://github.com/Siskin-framework/Builder/                       
+;-    .-.
+;-   /'v'\   SISKIN-Builder project file
+;-  (/uOu\)  https://github.com/Siskin-framework/Builder/
 ;-===="="=======================================================================
 
-github: @brotli
+github: google/brotli /v1.2.1
 
-version: 0.1.0
+version: 1.2.1
 
 compiler: clang
 arch:     x64
@@ -14,222 +14,202 @@ optimize: 2
 ;define: USE_TRACES
 
 ;- options common for all Rebol extensions ----------------------
-flag:   shared
-
 #if Windows? [
-	define: _CRT_SECURE_NO_WARNINGS
-	define: _USE_MATH_DEFINES
 	define: TO_WINDOWS
+	define: _CRT_SECURE_NO_WARNINGS
+	set-env CMAKE_GEN: {-G "Visual Studio 17 2022"}
+]
+#if macOS?   [
+	define: TO_OSX
+	define: HAS_BOOL
+	set-env CMAKE_GEN: ""
 ]
 #if Linux? [
+	define: TO_LINUX
 	compiler: gcc
+	set-env CMAKE_GEN: ""
+	cflags: -fvisibility=hidden
 ]
 
+define: ENDIAN_LITTLE
+;; Selects the amalgamated `rebol-extension.h` in the generated header.
+define: REB_EXT
+
 target-x86: [
+	;- On linux needs:  sudo apt install gcc-multilib g++-multilib
 	arch: x86
+	set ARCH_NAME: "x86"
+	set SISKIN_INSTALL_PREFIX: "$SISKIN_INSTALL/$INSTALL_SUFFIX/x86"
+	#if macOS?   [ fail "It is not possible to make 32bit build on macos" ]
+	#if Posix?   [
+		set CMAKE_ARCH: "-DCMAKE_C_FLAGS=-m32 -DCMAKE_CXX_FLAGS=-m32"
+	]
+	#if Windows? [
+		flags: "-arch x86_64"
+		set CMAKE_ARCH: "-A Win32"
+	]
 ]
 target-x64: [
 	arch: x64
+	set ARCH_NAME: "x64"
+	set SISKIN_INSTALL_PREFIX: "$SISKIN_INSTALL/$INSTALL_SUFFIX/x64"
 	defines: [
 		_FILE_OFFSET_BITS=64
-		__LP64__       ; has long (integer) 64 bits
+		__LP64__ ; has long (integer) 64 bits
 	]
-	#if macOS?   [ flag: "-arch x86_64" ]
+	#if Windows? [ set CMAKE_ARCH: "-A x64" ]
+	#if Posix?   [ set CMAKE_ARCH: ""]
+	#if macOS?   [
+		flags: ["-arch x86_64"]
+		set CMAKE_ARCH: [
+			"-DCMAKE_OSX_SYSROOT=macosx"
+			"-DCMAKE_OSX_ARCHITECTURES=x86_64"
+			"-DCMAKE_APPLE_SILICON_PROCESSOR=x86_64" ;; make CMake treat the build as x86_64, not the arm64 host
+			"-DCMAKE_OSX_DEPLOYMENT_TARGET=10.9"
+		]
+	]
 ]
 target-arm64: [
 	arch: arm64
-	#if Linux? [
-		flag: "-arch arm64"
-	]
-	#if macOS? [
-		flag: "-target arm64-apple-darwin"
-	]
+	set ARCH_NAME: "arm64"
+	set SISKIN_INSTALL_PREFIX: "$SISKIN_INSTALL/$INSTALL_SUFFIX/arm64"
 	define: _FILE_OFFSET_BITS=64
-	define: __LP64__   ; has long (integer) 64 bits
+	define: __LP64__ ; has long (integer) 64 bits
 	define: __arm64__
-]
-target-armv7: [
-	arch: armv7
-	flag: "-march=armv7"
+	#if Posix? [
+		#either macOS? [
+			flags: "-target arm64-apple-darwin"
+			set CMAKE_ARCH: [
+				"-DCMAKE_OSX_SYSROOT=macosx"
+				"-DCMAKE_OSX_ARCHITECTURES=arm64"
+				"-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
+			]
+		][
+			;- Needs:  sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+			set CMAKE_ARCH: [
+				"-DCMAKE_SYSTEM_NAME=Linux"
+				"-DCMAKE_SYSTEM_PROCESSOR=aarch64"
+				"-DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc"
+				"-DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++"
+			]
+		]
+	]
+	#if Windows? [
+		set CMAKE_ARCH: "-A arm64"
+	]
 ]
 ;----------------------------------------------------------------
 
 
-brotli-src: [
-	source: %brotli/c/
-	files: [
-		%common/constants.c
-		%common/context.c
-		%common/transform.c
-		%common/dictionary.c
-		%common/shared_dictionary.c
-		%dec/state.c
-		%dec/huffman.c
-		%dec/decode.c
-		%dec/bit_reader.c
-		%dec/prefix.c
-		%dec/static_init.c
-		%enc/backward_references.c
-		%enc/backward_references_hq.c
-		%enc/bit_cost.c
-		%enc/block_splitter.c
-		%enc/brotli_bit_stream.c
-		%enc/cluster.c
-		%enc/command.c
-		%enc/compound_dictionary.c
-		%enc/compress_fragment.c
-		%enc/compress_fragment_two_pass.c
-		%enc/dictionary_hash.c
-		%enc/encode.c
-		%enc/encoder_dict.c
-		%enc/entropy_encode.c
-		%enc/fast_log.c
-		%enc/histogram.c
-		%enc/literal_cost.c
-		%enc/memory.c
-		%enc/metablock.c
-		%enc/static_dict.c
-		%enc/static_init.c
-		%enc/static_dict_lut.c
-		%enc/utf8_util.c
-	]
-]
+;----------------------------------------------------------------
+;- extension sources are built out of the Rebol tree -------------
+;; Selects the amalgamated `rebol-extension.h` in the generated header.
+define: REB_EXT
 
 r3-extension: [
+	flags: shared
+	strip: on
 	source: %src/
+	include: %$SISKIN_INSTALL_PREFIX/include/
+	library: %$SISKIN_INSTALL_PREFIX/lib/
 	files: only [
+		%brotli.c
 		%brotli-commands.c
-		%brotli-commands-table.c
-		%brotli-rebol-extension.c
+		%gen-brotli.c
 	]
-	
-	flags:   shared
-
-	include: %brotli/c/include/
-
+	library: %brotlienc
+	library: %brotlidec
+	library: %brotlicommon
 	#if macOS? [
-		lflags:  [-dynamiclib]
-		flag:    -mmacosx-version-min=10.9
 		compiler: clang
+		lflag:  "-dynamiclib"
+		cflag:  "-mmacosx-version-min=10.9"
+		;; Export only the extension entry points.
+		lflag: "-Wl,-exported_symbol,_RX_Init -Wl,-exported_symbol,_RX_Quit -Wl,-exported_symbol,_RX_Call -Wl,-exported_symbol,_RX_Abi"
+		lflag: "-Wl,-dead_strip"
 	]
 	#if Posix? [
 		cflags: [-fPIC -pthread]
 		libraries: [%pthread]
 	]
+	#if Linux? [
+		lflag: "-Wl,--exclude-libs,ALL"
+		lflag: "-Wl,--gc-sections"
+	;	library: %dl
+		library: %pthread
+		library: %m  ;; the Brotli encoder uses log2
+	]
 	#if Windows? [
 		upx: on
 	]
-
-	do %src/brotli-rebol-extension.r3 
-]
-eggs: only [
-	#if Windows? [
-		"Make Brotli static library (cmake) - x86" [
-			arch: x86
-			name: %static-lib-x86
-			cmd %_static_x86/ "cmake ../brotli/ -A Win32 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF"
-			cmd %_static_x86/ {cmake --build . --config release -j 8}
-		]
-		"Make Brotli static library (cmake) - x64" [
-			arch: x64
-			name: %static-lib-x64
-			cmd %_static_x64/ "cmake ../brotli/ -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF"
-			cmd %_static_x64/ {cmake --build . --config release -j 8}
-		]
-		"Make Brotli static library (cmake) - arm64" [
-			arch: arm64
-			name: %static-lib-arm64
-			cmd %_static_arm64/ "cmake ../brotli/ -A ARM64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF"
-			cmd %_static_arm64/ {cmake --build . --config release -j 8}
-		]
-		"Rebol/Brotli extension - x86" [
-			name: %brotli-windows-x86
-			:r3-extension
-			:target-x86
-			libraries: [
-				%_static_x86/Release/brotlicommon
-				%_static_x86/Release/brotlidec
-				%_static_x86/Release/brotlienc
-			]
-		]
-		"Rebol/Brotli extension - x64" [
-			name: %brotli-windows-x64
-			:r3-extension
-			:target-x64
-			libraries: [
-				%_static_x64/Release/brotlicommon
-				%_static_x64/Release/brotlidec
-				%_static_x64/Release/brotlienc
-			]
-		]
-		"Rebol/Brotli extension - arm64" [
-			name: %brotli-windows-arm64
-			:r3-extension
-			:target-arm64
-			libraries: [
-				%_static_arm64/Release/brotlicommon
-				%_static_arm64/Release/brotlidec
-				%_static_arm64/Release/brotlienc
-			]
-		]
-	]
-	#if macOS? [
-		"Rebol Brotli extension: macos_x64" [
-			name: %brotli-macos-x64
-			:r3-extension
-			:brotli-src
-			:target-x64
-		]
-		"Rebol Brotli extension: macos_arm64" [
-			name: %brotli-macos-arm64
-			:r3-extension
-			:brotli-src
-			:target-arm64
-		]
-		"Make Brotli static library (cmake) - x64" [
-			arch: x64
-			name: %static-lib-x64
-			cmd %_static_x64/ "cmake ../brotli/ -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_VERBOSE_MAKEFILE:BOOL=OFF -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_OSX_SYSROOT=macosx -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9"
-			cmd %_static_x64/ {cmake --build .}
-		]
-		"Make Brotli static library (cmake) - arm64" [
-			arch: arm64
-			name: %static-lib-arm64
-			cmd %_static_arm64/ "cmake ../brotli/ -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_VERBOSE_MAKEFILE:BOOL=OFF -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_OSX_SYSROOT=macosx -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9"
-			cmd %_static_arm64/ {cmake --build .}
-		]
-	]
-	#if Linux? [
-		"Rebol Brotli extension:linux_x86" [
-			name: %brotli-linux-x86
-			:r3-extension
-			:brotli-src
-			:target-x86
-		]
-		"Rebol Brotli extension:linux_x64" [
-			name: %brotli-linux-x64
-			:r3-extension
-			:brotli-src
-			:target-x64
-		]
-		"Rebol Brotli extension: linux_arm64" [
-			name: %brotli-linux-arm64
-			:r3-extension
-			:brotli-src
-			:target-arm64
-		]
-;		"Make Brotli static library (cmake) - x64" [
-;			arch: x64
-;			name: %static-lib-x64
-;			cmd %_static_linux_x64/ "cmake ../brotli/ -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_VERBOSE_MAKEFILE:BOOL=OFF -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_OSX_SYSROOT=macosx -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9"
-;			cmd %_static_linux_x64/ {cmake --build .}
-;		]
-;		"Make Brotli static library (cmake) - arm64" [
-;			arch: arm64
-;			name: %static-lib-arm64
-;			cmd %_static_linux_arm64/ "cmake ../brotli/ -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_VERBOSE_MAKEFILE:BOOL=OFF -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_OSX_SYSROOT=macosx -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9"
-;			cmd %_static_linux_arm64/ {cmake --build .}
-;		]
-	]
+	;- generate the extension header and command table -------------
+	;; Produces %src/gen-brotli.h and %src/gen-brotli.c, and refreshes
+	;; %README.md's reference section (make-extension.r3 0.7.0+ only
+	;; touches the README when --readme is passed).
+	do %make-extension.r3 [%src/brotli.reb --readme]
 ]
 
+link-static: [
+	set CMAKE_LINK: "-DBUILD_SHARED_LIBS=OFF"
+	set INSTALL_SUFFIX: "static"
+	set DIR_SUFFIX: ""
+]
+link-shared: [
+	set CMAKE_LINK: "-DBUILD_SHARED_LIBS=ON"
+	set INSTALL_SUFFIX: "shared"
+	set DIR_SUFFIX: "-shared"
+]
+
+cmake-build: [
+	set CMAKE_COMMON: [
+		"-DCMAKE_BUILD_TYPE=Release"
+		"-DCMAKE_VERBOSE_MAKEFILE=OFF"
+		;; OFF, or nothing gets installed (it also skips the install rules).
+		"-DBROTLI_BUNDLED_MODE=OFF"
+		"-DBROTLI_DISABLE_TESTS=ON"
+		"-DBROTLI_BUILD_TOOLS=OFF"
+		"-DCMAKE_INSTALL_PREFIX=$SISKIN_INSTALL_PREFIX"
+	;- Above defined based on target
+		"$CMAKE_ARCH"
+		"$CMAKE_LINK"
+
+	]
+	cmd "cmake --fresh -B $SISKIN_TEMP/brotli-$ARCH_NAME$DIR_SUFFIX $CMAKE_GEN -S brotli $CMAKE_COMMON"
+	cmd "cmake --build    $SISKIN_TEMP/brotli-$ARCH_NAME$DIR_SUFFIX --config release -j 8"
+	cmd "cmake --install  $SISKIN_TEMP/brotli-$ARCH_NAME$DIR_SUFFIX --config release"
+]
+
+eggs: [
+	"Cmake Brotli static - x86"  [ name: %cmake-brotli-x86          :link-static :target-x86   :cmake-build ]
+	"Cmake Brotli static - x64"  [ name: %cmake-brotli-x64          :link-static :target-x64   :cmake-build ]
+	"Cmake Brotli static - arm64"[ name: %cmake-brotli-arm64        :link-static :target-arm64 :cmake-build ]
+	"Cmake Brotli shared - x86"  [ name: %cmake-brotli-shared-x86   :link-shared :target-x86   :cmake-build ]
+	"Cmake Brotli shared - x64"  [ name: %cmake-brotli-shared-x64   :link-shared :target-x64   :cmake-build ]
+	"Cmake Brotli shared - arm64"[ name: %cmake-brotli-shared-arm64 :link-shared :target-arm64 :cmake-build ]
+
+	"Rebol Brotli static extension: x86" [
+		name: %brotli-x86
+		:link-static :target-x86 :r3-extension
+	]
+	"Rebol Brotli static extension: x64" [
+		name: %brotli-x64
+		:link-static :target-x64 :r3-extension
+	]
+	"Rebol Brotli static extension: arm64" [
+		name: %brotli-arm64
+		:link-static :target-arm64 :r3-extension
+	]
+
+	"Rebol Brotli shared extension: x86" [
+		name: %brotli-shared-x86
+		:link-shared :target-x86 :r3-extension
+	]
+	"Rebol Brotli shared extension: x64" [
+		name: %brotli-shared-x64
+		:link-shared :target-x64 :r3-extension
+	]
+	"Rebol Brotli shared extension: arm64" [
+		name: %brotli-shared-arm64
+		:link-shared :target-arm64 :r3-extension
+	]
+]
