@@ -135,7 +135,7 @@ r3-extension: [
 	#if Linux? [
 		lflag: "-Wl,--exclude-libs,ALL"
 		lflag: "-Wl,--gc-sections"
-	;	library: %dl
+		lflag: "-Wl,--no-undefined"   ;; fail at link time, not at load time
 		library: %pthread
 		library: %m  ;; the Brotli encoder uses log2
 	]
