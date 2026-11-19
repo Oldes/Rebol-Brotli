@@ -110,6 +110,101 @@ unless all [
 
 ;-----------------------------------------------------------------------
 print-hline
+print as-yellow "Streaming decoder with output much larger than input."
+big: append/dup copy "" "Hello Brotli!! " 10000
+bin: brotli/compress/level big 11 ;; 150000 bytes -> a few dozen
+unless all [
+    ;; finishing at once must grow the output buffer, not fail
+    dec: brotli/make-decoder
+    equal? big to string! brotli/write/finish :dec :bin
+    ;; the same, when the stream is finished using none
+    dec: brotli/make-decoder
+    handle? brotli/write :dec :bin
+    equal? big to string! brotli/write :dec none
+    ;; an empty input is not an error
+    dec: brotli/make-decoder
+    handle? brotli/write :dec #{}
+][
+    print as-red "Failed to decompress large output using streaming API!"
+    ++ errors
+]
+
+;-----------------------------------------------------------------------
+print-hline
+print as-yellow "Streaming encoder with output larger than its buffer."
+random/seed 1
+noise: make binary! 200000 ;; incompressible input
+loop 200000 [append noise random 255]
+unless all [
+    ;; the buffer is sized for the first tiny input, so it must grow...
+    enc: brotli/make-encoder
+    handle? brotli/write :enc "X"
+    bin: brotli/write/finish :enc :noise
+    equal? join #{58} noise brotli/decompress bin
+    ;; ...also when the pending output is collected using read
+    enc: brotli/make-encoder
+    handle? brotli/write :enc "X"
+    handle? brotli/write :enc :noise
+    bin1: brotli/read :enc
+    bin2: brotli/write/finish :enc #{}
+    equal? join #{58} noise brotli/decompress join bin1 bin2
+    ;; a repeated flush with no new input is not an error
+    enc: brotli/make-encoder
+    handle? brotli/write :enc "Hello"
+    bin1: brotli/read :enc
+    empty? brotli/read :enc
+    bin2: brotli/write/finish :enc #{}
+    equal? "Hello" to string! brotli/decompress join bin1 bin2
+][
+    print as-red "Failed to compress large output using streaming API!"
+    ++ errors
+]
+
+;-----------------------------------------------------------------------
+print-hline
+print as-yellow "Compression level of streaming encoder."
+;; Written at once, with the same size hint `compress` uses, an encoder
+;; must produce the same output as `compress`.
+for quality 0 11 1 [
+    enc: brotli/make-encoder/level quality
+    enc/size-hint: length? data
+    unless equal? brotli/write/finish :enc data  brotli/compress/level data quality [
+        print [as-red "Wrong compression level of streaming encoder using quality:" quality]
+        ++ errors
+    ]
+]
+unless all [
+    ;; the default level is 6, and out of range levels are clamped to 0..11
+    enc: brotli/make-encoder
+    enc/size-hint: length? data
+    equal? brotli/write/finish :enc data  brotli/compress/level data 6
+    enc: brotli/make-encoder/level -5
+    enc/size-hint: length? data
+    equal? brotli/write/finish :enc data  brotli/compress/level data 0
+    enc: brotli/make-encoder/level 20
+    enc/size-hint: length? data
+    equal? brotli/write/finish :enc data  brotli/compress/level data 11
+][
+    print as-red "Wrong default or clamped compression level of streaming encoder!"
+    ++ errors
+]
+
+;-----------------------------------------------------------------------
+print-hline
+print as-yellow "Default and clamped compression level of compress."
+unless all [
+    ;; without /level the default level 6 is used
+    equal? brotli/compress data  brotli/compress/level data 6
+    (length? brotli/compress data) < length? data
+    ;; out of range levels are clamped to 0..11
+    equal? brotli/compress/level data 20  brotli/compress/level data 11
+][
+    print as-red "Wrong default or clamped compression level of compress!"
+    ++ errors
+]
+
+;-----------------------------------------------------------------------
+print-hline
 print as-yellow "Compress and decompress files in chunks."
 
 compress-file: function[file][
