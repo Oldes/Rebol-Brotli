@@ -16,16 +16,12 @@
 // command when the module body evaluates - not from the entry points, so
 // that `Options: [delay]` can postpone it until the module is imported.
 //
+// The entry points themselves (RX_Init, RX_Quit, RX_Abi, RX_Call of the
+// library build, OS_Init_Ext_Brotli of the embedded one) are generated into
+// gen-brotli.c.
+//
 
 #include "gen-brotli.h"
-
-#ifdef REB_EXT
-// Standalone builds are their own binary and must supply the storage.
-// Embedded builds use host-lib.c's definition, declared extern by reb-lib.h.
-RL_LIB *RL;
-#endif
-
-static char *init_block = BROTLI_EXT_INIT_CODE;
 
 // Symbols of the registered handle types. Declared in the generated header
 // (from the spec's `c-header:`), defined here.
@@ -38,7 +34,7 @@ REBCNT Handle_BrotliDecoder = 0;
 // point in both build modes - and only on first import under `delay`.
 //
 // Returns plain TRUE/FALSE, NOT an RXR_* code: RXR_FALSE is 3, which is
-// truthy in C. The generated handler maps the result onto RXR_TRUE/RXR_FALSE.
+// truthy in C. The generated handler raises an error on FALSE, so the import fails.
 int Brotli_Init(void) {
 	REBHSP spec;
 
@@ -49,7 +45,8 @@ int Brotli_Init(void) {
 	spec.mold     = BrotliHandle_mold;
 	spec.get_path = BrotliEncHandle_get_path;
 	spec.set_path = BrotliEncHandle_set_path;
-	Handle_BrotliEncoder = RL_REGISTER_HANDLE_SPEC((REBYTE*)"brotli-encoder", &spec);
+	Handle_BrotliEncoder = RL_REGISTER_HANDLE_SPEC((REBYTE*)"brotli-encoder", &spec, sizeof(spec));
+	if (!IS_HANDLE_REGISTERED(Handle_BrotliEncoder)) return FALSE;
 
 	// The decoder has no path-accessible field, so get_path/set_path stay NULL.
 	CLEARS(&spec);
@@ -57,48 +54,10 @@ int Brotli_Init(void) {
 	spec.flags    = HANDLE_REQUIRES_HOB_ON_FREE;
 	spec.free     = BrotliDecHandle_free;
 	spec.mold     = BrotliHandle_mold;
-	Handle_BrotliDecoder = RL_REGISTER_HANDLE_SPEC((REBYTE*)"brotli-decoder", &spec);
+	Handle_BrotliDecoder = RL_REGISTER_HANDLE_SPEC((REBYTE*)"brotli-decoder", &spec, sizeof(spec));
+	if (!IS_HANDLE_REGISTERED(Handle_BrotliDecoder)) return FALSE;
 
 	RL_REGISTER_COMPRESS_METHOD(cb_cast("br"), CompressBrotli, DecompressBrotli);
 
 	return TRUE;
 }
-
-
-#ifdef REB_EXT
-
-/***********************************************************************
-**  Standalone extension library
-***********************************************************************/
-
-RXIEXT const char *RX_Init(int opts, RL_LIB *lib) {
-	REBYTE ver[8];
-	RL = lib;
-	RL_VERSION(ver);
-	debug_print("RX_Init brotli-extension; Rebol v%i.%i.%i\n", ver[1], ver[2], ver[3]);
-
-	if (MIN_REBOL_VERSION > VERSION(ver[1], ver[2], ver[3])) return 0;
-	if (!CHECK_STRUCT_ALIGN) {
-		trace("CHECK_STRUCT_ALIGN failed!");
-		return 0;
-	}
-	return init_block;
-}
-
-RXIEXT int RX_Quit(int opts) {
-	return 0;
-}
-
-// Reports the RL_API ABI this was built against, so `load-extension`
-// can refuse an incompatible host. An absent symbol means ABI 0.
-RXIEXT int RX_Abi(void) {
-	return RL_ABI_VERSION;
-}
-
-// Resolved by name, so the spelling is fixed. The bounds-checked
-// dispatcher is generated into gen-brotli.c.
-RXIEXT int RX_Call(int cmd, RXIFRM *frm, void *ctx) {
-	return Brotli_RX_Call(cmd, frm, ctx);
-}
-
-#endif
