@@ -1,10 +1,15 @@
-name: 'Rebol-Brotli CI'
+#########################################################
+# This file is generated using make-workflow.r3 script! #
+#########################################################
+
+name: Rebol-Brotli CI
 on:
-  # Triggers the workflow on push or pull request events but only for the main branch
   push:
-    branches: [ main ]
+    branches:
+      - main
   pull_request:
-    branches: [ main ]
+    branches:
+      - main
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -17,7 +22,7 @@ jobs:
       uses: actions/checkout@v5
 
     - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.23.2
+      uses: oldes/install-siskin@latest
 
     - name: Set Siskin locations
       shell: bash
@@ -25,54 +30,85 @@ jobs:
         tee -a "$GITHUB_ENV" <<EOF
         SISKIN_TEMP=$RUNNER_TEMP/siskin
         SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
-        REBOL_MODULES_DIR=$GITHUB_WORKSPACE
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
         EOF
 
-    - name: Build 64bit static Brotli library
+    - name: Cache brotli install
+      id: brotli
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: brotli-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-Brotli.nest') }}
+
+    - name: "[BUILD] Static Brotli library x64"
+      if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-x64
-    - name: Build 64bit Rebol/Brotli extension
-      run: ./siskin Rebol-Brotli.nest -o ./brotli-windows-x64.rebx --msvc brotli-x64
-    - name: Minimal Rebol/Brotli extension test
-      run:  ./siskin --script ci-test.r3
 
-    - name: Build 32bit static Brotli library
+    - name: "[BUILD] Static Brotli library x86"
+      if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-x86
-    - name: Build 32bit Rebol/Brotli extension
-      run: ./siskin Rebol-Brotli.nest -o ./brotli-windows-x86.rebx --msvc brotli-x86
 
-    - name: Build arm64 static Brotli library
+    - name: "[BUILD] Static Brotli library arm64"
+      if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-arm64
-    - name: Build arm64 Rebol/Brotli extension
-      run: ./siskin Rebol-Brotli.nest -o ./brotli-windows-arm64.rebx --msvc brotli-arm64
 
-    - name: Upload unsigned artifact
-      id: upload-unsigned
+    - name: "[BUILD] Rebol/Brotli extension x64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-windows-x64.rebx --msvc brotli-x64
+
+    - name: "[BUILD] Rebol/Brotli extension x86"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-windows-x86.rebx --msvc brotli-x86
+
+    - name: "[BUILD] Rebol/Brotli extension arm64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-windows-arm64.rebx --msvc brotli-arm64
+
+    - name: "[BUILD] Shared Brotli library x64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-x64
+
+    - name: "[BUILD] Shared Brotli library x86"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-x86
+
+    - name: "[BUILD] Shared Brotli library arm64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-arm64
+
+    - name: "[BUILD] Rebol/Brotli shared extension x64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-windows-x64.rebx --msvc brotli-shared-x64
+
+    - name: "[BUILD] Rebol/Brotli shared extension x86"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-windows-x86.rebx --msvc brotli-shared-x86
+
+    - name: "[BUILD] Rebol/Brotli shared extension arm64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-windows-arm64.rebx --msvc brotli-shared-arm64
+
+    - name: "[TEST] ci-test.r3 (x64)"
+      run: ./siskin --script ci-test.r3
+
+    - id: upload-unsigned
       uses: actions/upload-artifact@v6
       with:
-        name: Rebol-Brotli-Windows-CI-${{github.run_id}}-unsigned
-        path: ./*.rebx
+        name: Rebol-Brotli CI-unsigned-${{github.run_id}}-windows
+        path: build/*.rebx
 
     - name: Sign with SignPath
       if: github.event_name != 'pull_request'
       uses: signpath/github-action-submit-signing-request@v2
       with:
-        api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
-        organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
-        project-slug: '${{ vars.SIGNPATH_PROJECT_SLUG }}'
-        signing-policy-slug: 'test-signing'
-        #signing-policy-slug: ${{ github.event_name == 'workflow_dispatch' && 'release-signing' || 'test-signing' }}
-        artifact-configuration-slug: 'windows-rebx'
-        github-artifact-id: '${{ steps.upload-unsigned.outputs.artifact-id }}'
+        api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+        organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+        signing-policy-slug: test-signing
+        artifact-configuration-slug: windows-rebx
+        github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
         wait-for-completion: true
-        output-artifact-directory: './signed'
+        output-artifact-directory: ./signed
 
-    - name: Upload signed artifact
-      if: github.event_name != 'pull_request'
+    - if: github.event_name != 'pull_request'
       uses: actions/upload-artifact@v6
       with:
-        name: Rebol-Brotli-Windows-CI-${{github.run_id}}-signed
+        name: Rebol-Brotli CI-signed-${{github.run_id}}-windows
         path: ./signed/*.rebx
-
 
   linux:
     runs-on: ubuntu-latest
@@ -81,7 +117,7 @@ jobs:
       uses: actions/checkout@v5
 
     - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.23.2
+      uses: oldes/install-siskin@latest
 
     - name: Set Siskin locations
       shell: bash
@@ -89,36 +125,118 @@ jobs:
         tee -a "$GITHUB_ENV" <<EOF
         SISKIN_TEMP=$RUNNER_TEMP/siskin
         SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
-        REBOL_MODULES_DIR=$GITHUB_WORKSPACE
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
         EOF
 
-    - name: Build 64bit static Brotli library
-      run: ./siskin Rebol-Brotli.nest cmake-brotli-x64
-    - name: Build 64bit Rebol/Brotli extension
-      run: ./siskin Rebol-Brotli.nest -o ./brotli-linux-x64.rebx --gzip brotli-x64
-    - name: Minimal Rebol/Brotli extension test
-      run:  ./siskin --script ci-test.r3
+    - name: "[INSTALL] 32bit gcc"
+      run: sudo apt-get update && sudo apt-get install -y gcc-multilib g++-multilib
 
-    - name: Prepare 32bit gcc
-      run: sudo apt install gcc-multilib g++-multilib
-    - name: Build 32bit static Brotli library
+    - name: Cache brotli install
+      id: brotli
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: brotli-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-Brotli.nest') }}
+
+    - name: "[BUILD] Static Brotli library x64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-x64
+
+    - name: "[BUILD] Static Brotli library x86"
+      if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-x86
-    - name: Build 32bit Rebol/Brotli extension
-      run: ./siskin Rebol-Brotli.nest -o ./brotli-linux-x86.rebx --gzip brotli-x86
+
+    - name: "[BUILD] Rebol/Brotli extension x64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-linux-x64.rebx --gzip brotli-x64
+
+    - name: "[BUILD] Rebol/Brotli extension x86"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-linux-x86.rebx --gzip brotli-x86
+
+    - name: "[BUILD] Shared Brotli library x64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-x64
+
+    - name: "[BUILD] Shared Brotli library x86"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-x86
+
+    - name: "[BUILD] Rebol/Brotli shared extension x64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-linux-x64.rebx --gzip brotli-shared-x64
+
+    - name: "[BUILD] Rebol/Brotli shared extension x86"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-linux-x86.rebx --gzip brotli-shared-x86
+
+    - name: "[TEST] ci-test.r3 (x64)"
+      run: ./siskin --script ci-test.r3
 
     - uses: actions/upload-artifact@v6
       with:
-        name: Rebol-Brotli-Linux-CI-${{github.run_id}}
-        path: ./*.gz
+        name: Rebol-Brotli CI-${{github.run_id}}-linux
+        path: build/*.rebx*
 
-  macos-arm:
+  macos-x64:
     runs-on: macos-latest
     steps:
     - name: Checkout repository
       uses: actions/checkout@v5
 
     - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.23.2
+      uses: oldes/install-siskin@latest
+      with:
+        arch: aarch64
+
+    - name: Install Siskin Builder (x64)
+      uses: oldes/install-siskin@latest
+      with:
+        arch: x86_64
+        name: siskin-x64
+
+    - name: Set Siskin locations
+      shell: bash
+      run: |
+        tee -a "$GITHUB_ENV" <<EOF
+        SISKIN_TEMP=$RUNNER_TEMP/siskin
+        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
+        EOF
+
+    - name: Cache brotli install
+      id: brotli
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: brotli-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-Brotli.nest') }}
+
+    - name: "[BUILD] Static Brotli library x64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-x64
+
+    - name: "[BUILD] Rebol/Brotli extension x64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-macos-x64.rebx --gzip brotli-x64
+
+    - name: "[BUILD] Shared Brotli library x64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-x64
+
+    - name: "[BUILD] Rebol/Brotli shared extension x64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-macos-x64.rebx --gzip brotli-shared-x64
+
+    - name: "[TEST] ci-test.r3"
+      run: ./siskin-x64 --script ci-test.r3
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-Brotli CI-${{github.run_id}}-macos-x64
+        path: build/*.rebx*
+
+  macos-arm64:
+    runs-on: macos-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v5
+
+    - name: Install Siskin Builder
+      uses: oldes/install-siskin@latest
       with:
         arch: aarch64
 
@@ -128,49 +246,35 @@ jobs:
         tee -a "$GITHUB_ENV" <<EOF
         SISKIN_TEMP=$RUNNER_TEMP/siskin
         SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
-        REBOL_MODULES_DIR=$GITHUB_WORKSPACE
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
         EOF
 
-    - name: Build arm64 static Brotli library
+    - name: Cache brotli install
+      id: brotli
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: brotli-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-Brotli.nest') }}
+
+    - name: "[BUILD] Static Brotli library arm64"
+      if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-arm64
 
-    - name: Build arm64 Rebol/Brotli extension
-      run: ./siskin Rebol-Brotli.nest -o ./brotli-macos-arm64.rebx --gzip brotli-arm64
+    - name: "[BUILD] Rebol/Brotli extension arm64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-macos-arm64.rebx --gzip brotli-arm64
 
-    - name: Minimal Rebol/Brotli extension test
-      run:  ./siskin --script ci-test.r3
+    - name: "[BUILD] Shared Brotli library arm64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-arm64
 
-    - uses: actions/upload-artifact@v6
-      with:
-        name: Rebol-Brotli-macOS-arm-CI-${{github.run_id}}
-        path: ./*.gz
+    - name: "[BUILD] Rebol/Brotli shared extension arm64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-macos-arm64.rebx --gzip brotli-shared-arm64
 
-  macos-x64:
-    runs-on: macos-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v5
-
-    - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.23.2
-
-    - name: Set Siskin locations
-      shell: bash
-      run: |
-        tee -a "$GITHUB_ENV" <<EOF
-        SISKIN_TEMP=$RUNNER_TEMP/siskin
-        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
-        REBOL_MODULES_DIR=$GITHUB_WORKSPACE
-        EOF
-
-    - name: Build x64 static Brotli library
-      run: ./siskin Rebol-Brotli.nest cmake-brotli-x64
-    - name: Build x64 Rebol/Brotli extension
-      run: ./siskin Rebol-Brotli.nest -o ./brotli-macos-x64.rebx --gzip brotli-x64
-    - name: Minimal Rebol/Brotli extension test
-      run:  ./siskin --script ci-test.r3
+    - name: "[TEST] ci-test.r3"
+      run: ./siskin --script ci-test.r3
 
     - uses: actions/upload-artifact@v6
       with:
-        name: Rebol-Brotli-macOS-x64-CI-${{github.run_id}}
-        path: ./*.gz
+        name: Rebol-Brotli CI-${{github.run_id}}-macos-arm64
+        path: build/*.rebx*
+
