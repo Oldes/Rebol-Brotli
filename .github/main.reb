@@ -20,7 +20,7 @@ steps: [
 	lib    "Shared Brotli library @ARCH@" %cmake-brotli-shared-@ARCH@
 	build  "Rebol/Brotli shared extension @ARCH@" %brotli-shared-@ARCH@ %brotli-shared-@OS@-@ARCH@.rebx
 	test   %ci-test.r3 skip [windows-x86 windows-arm64 linux-x86]
-	upload %*.rebx* skip windows
+	upload %*.rebx@GZ@ skip windows
 	upload/as "unsigned" %*.rebx only windows id @upload-unsigned
 	uses "Sign with SignPath" "signpath/github-action-submit-signing-request@v2" [
 		api-token:                   "${{ secrets.SIGNPATH_API_TOKEN }}"

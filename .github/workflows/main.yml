@@ -7,9 +7,21 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
+      - LICENSE*
+      - .gitignore
+      - .gitattributes
+      - .editorconfig
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
+      - LICENSE*
+      - .gitignore
+      - .gitattributes
+      - .editorconfig
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -90,6 +102,7 @@ jobs:
       with:
         name: Rebol-Brotli CI-unsigned-${{github.run_id}}-windows
         path: build/*.rebx
+        overwrite: true
 
     - name: Sign with SignPath
       if: github.event_name != 'pull_request'
@@ -109,6 +122,7 @@ jobs:
       with:
         name: Rebol-Brotli CI-signed-${{github.run_id}}-windows
         path: ./signed/*.rebx
+        overwrite: true
 
   linux:
     runs-on: ubuntu-latest
@@ -172,9 +186,11 @@ jobs:
     - uses: actions/upload-artifact@v6
       with:
         name: Rebol-Brotli CI-${{github.run_id}}-linux
-        path: build/*.rebx*
+        path: build/*.rebx.gz
+        overwrite: true
 
-  macos-x64:
+  macos:
+    if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
     runs-on: macos-latest
     steps:
     - name: Checkout repository
@@ -211,70 +227,39 @@ jobs:
       if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-x64
 
+    - name: "[BUILD] Static Brotli library arm64"
+      if: steps.brotli.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-Brotli.nest cmake-brotli-arm64
+
     - name: "[BUILD] Rebol/Brotli extension x64"
       run: ./siskin Rebol-Brotli.nest -o build/brotli-macos-x64.rebx --gzip brotli-x64
+
+    - name: "[BUILD] Rebol/Brotli extension arm64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-macos-arm64.rebx --gzip brotli-arm64
 
     - name: "[BUILD] Shared Brotli library x64"
       if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-x64
 
-    - name: "[BUILD] Rebol/Brotli shared extension x64"
-      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-macos-x64.rebx --gzip brotli-shared-x64
-
-    - name: "[TEST] ci-test.r3"
-      run: ./siskin-x64 --script ci-test.r3
-
-    - uses: actions/upload-artifact@v6
-      with:
-        name: Rebol-Brotli CI-${{github.run_id}}-macos-x64
-        path: build/*.rebx*
-
-  macos-arm64:
-    runs-on: macos-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v5
-
-    - name: Install Siskin Builder
-      uses: oldes/install-siskin@latest
-      with:
-        arch: aarch64
-
-    - name: Set Siskin locations
-      shell: bash
-      run: |
-        tee -a "$GITHUB_ENV" <<EOF
-        SISKIN_TEMP=$RUNNER_TEMP/siskin
-        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
-        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
-        EOF
-
-    - name: Cache brotli install
-      id: brotli
-      uses: actions/cache@v5
-      with:
-        path: ${{ env.SISKIN_INSTALL }}
-        key: brotli-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-Brotli.nest') }}
-
-    - name: "[BUILD] Static Brotli library arm64"
-      if: steps.brotli.outputs.cache-hit != 'true'
-      run: ./siskin Rebol-Brotli.nest cmake-brotli-arm64
-
-    - name: "[BUILD] Rebol/Brotli extension arm64"
-      run: ./siskin Rebol-Brotli.nest -o build/brotli-macos-arm64.rebx --gzip brotli-arm64
-
     - name: "[BUILD] Shared Brotli library arm64"
       if: steps.brotli.outputs.cache-hit != 'true'
       run: ./siskin Rebol-Brotli.nest cmake-brotli-shared-arm64
 
+    - name: "[BUILD] Rebol/Brotli shared extension x64"
+      run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-macos-x64.rebx --gzip brotli-shared-x64
+
     - name: "[BUILD] Rebol/Brotli shared extension arm64"
       run: ./siskin Rebol-Brotli.nest -o build/brotli-shared-macos-arm64.rebx --gzip brotli-shared-arm64
 
-    - name: "[TEST] ci-test.r3"
+    - name: "[TEST] ci-test.r3 (x64)"
+      run: ./siskin-x64 --script ci-test.r3
+
+    - name: "[TEST] ci-test.r3 (arm64)"
       run: ./siskin --script ci-test.r3
 
     - uses: actions/upload-artifact@v6
       with:
-        name: Rebol-Brotli CI-${{github.run_id}}-macos-arm64
-        path: build/*.rebx*
+        name: Rebol-Brotli CI-${{github.run_id}}-macos
+        path: build/*.rebx.gz
+        overwrite: true
 
